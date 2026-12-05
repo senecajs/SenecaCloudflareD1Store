@@ -27,3 +27,6 @@ test/coverage.html
 .env.local
 coverage/
 dist/
+
+# Tests compiled by npm test (tsc -p test).
+dist-test/

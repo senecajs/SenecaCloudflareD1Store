@@ -119,6 +119,25 @@ Returns the active `D1Client` instance (binding adapter or REST client).
 
 Supports Seneca **4.x**, with `@seneca/entity` 29.x.
 
+## Test
+
+The tests run on the Node.js test runner (`node:test`) with
+`node:assert/strict`, on Node.js 24 or later (`.nvmrc` selects 24):
+
+```sh
+npm install
+npm test
+```
+
+The tests are TypeScript. `npm test` compiles them with `src/` into
+`dist-test/` with `tsc -p test`, runs them and prints a coverage report
+of `src/`. Run the tests whose names match a pattern with
+`TEST_PATTERN='crud' npm run test-some`.
+
+Tests run against local D1 databases provided by
+[Miniflare](https://miniflare.dev). They need no Cloudflare account or
+credentials.
+
 ## License
 
 Copyright (c) 2024 the Seneca Project Contributors, MIT License.

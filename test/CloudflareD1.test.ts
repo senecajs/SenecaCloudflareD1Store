@@ -1,7 +1,10 @@
 /* Copyright © 2024 Seneca Project Contributors, MIT License. */
 
+import Path from 'node:path'
 import { createServer, Server } from 'node:http'
 import { AddressInfo } from 'node:net'
+import { describe, test, before, after, afterEach, mock } from 'node:test'
+import assert from 'node:assert/strict'
 
 import Seneca from 'seneca'
 import type {} from '@seneca/entity'
@@ -10,6 +13,10 @@ import { build } from 'esbuild'
 
 import CloudflareD1StoreDoc from '../src/CloudflareD1StoreDoc'
 import CloudflareD1Store from '../src/CloudflareD1Store'
+
+// npm test runs this file compiled, from dist-test/test. The Worker bundle
+// resolves its imports from test/, so it bundles the store from src/.
+const TEST_DIR = Path.join(__dirname, '..', '..', 'test')
 
 const REST = {
   accountId: 'acct-local',
@@ -20,7 +27,7 @@ const REST = {
 let mf: Miniflare
 let standIn: { server: Server; baseUrl: string }
 
-beforeAll(async () => {
+before(async () => {
   mf = new Miniflare({
     modules: true,
     script: 'export default { fetch() { return new Response("ok") } }',
@@ -30,7 +37,7 @@ beforeAll(async () => {
   standIn = await startD1RestStandIn(await mf.getD1Database('REST_D1'))
 })
 
-afterAll(async () => {
+after(async () => {
   await new Promise((resolve) => standIn.server.close(resolve))
   await mf.dispose()
 })
@@ -38,55 +45,59 @@ afterAll(async () => {
 describe('CloudflareD1Store', () => {
   let seneca: any
 
-  beforeAll(async () => {
+  before(async () => {
     seneca = await makeSeneca('binding')
   })
 
   test('load-plugin', () => {
-    expect(CloudflareD1Store).toBeDefined()
-    expect(CloudflareD1StoreDoc).toBeDefined()
-    expect(seneca.export('CloudflareD1Store/native')).toBeDefined()
-    expect(seneca.export('CloudflareD1Store/native')().client).toBeDefined()
-  })
-
-  test('utils.entityTable', async () => {
-    const { entityTable } = CloudflareD1Store['utils']
-    const s = Seneca({ legacy: false }).test().use('@seneca/entity')
-    await s.ready()
-
-    expect(entityTable(s.make('foo'))).toEqual('foo')
-    expect(entityTable(s.make('foo/bar'))).toEqual('foo_bar')
-    expect(entityTable(s.make('zone/base/name'))).toEqual('base_name')
-
-    // A canon that is not an identifier never reaches the SQL text.
-    const fake = (canon: any) => ({ canon$: () => canon })
-    expect(() =>
-      entityTable(fake({ name: 'x" (id TEXT); DROP TABLE foo; --' })),
-    ).toThrow('invalid table name')
-    expect(() => entityTable(fake({ base: 'a b', name: 'c' }))).toThrow(
-      'invalid table name',
+    assert.notEqual(CloudflareD1Store, undefined)
+    assert.notEqual(CloudflareD1StoreDoc, undefined)
+    assert.notEqual(seneca.export('CloudflareD1Store/native'), undefined)
+    assert.notEqual(
+      seneca.export('CloudflareD1Store/native')().client,
+      undefined,
     )
   })
 
-  test('utils.buildWhere', () => {
-    const { buildWhere } = CloudflareD1Store['utils']
+  test('utils.entityTable', async () => {
+    const { entityTable } = (CloudflareD1Store as any).utils
+    const s = Seneca({ legacy: false }).test().use('@seneca/entity')
+    await s.ready()
 
-    expect(buildWhere({})).toEqual({ where: '', params: [] })
-    expect(buildWhere({ a: 1, b: 'x' })).toEqual({
+    assert.equal(entityTable(s.make('foo')), 'foo')
+    assert.equal(entityTable(s.make('foo/bar')), 'foo_bar')
+    assert.equal(entityTable(s.make('zone/base/name')), 'base_name')
+
+    // A canon that is not an identifier never reaches the SQL text.
+    const fake = (canon: any) => ({ canon$: () => canon })
+    assert.throws(
+      () => entityTable(fake({ name: 'x" (id TEXT); DROP TABLE foo; --' })),
+      { message: /invalid table name/ },
+    )
+    assert.throws(() => entityTable(fake({ base: 'a b', name: 'c' })), {
+      message: /invalid table name/,
+    })
+  })
+
+  test('utils.buildWhere', () => {
+    const { buildWhere } = (CloudflareD1Store as any).utils
+
+    assert.deepEqual(buildWhere({}), { where: '', params: [] })
+    assert.deepEqual(buildWhere({ a: 1, b: 'x' }), {
       where: ' WHERE json_extract(data, ?) = ? AND json_extract(data, ?) = ?',
       params: ['$.a', 1, '$.b', 'x'],
     })
-    expect(buildWhere({ id: '1', limit$: 5 })).toEqual({
+    assert.deepEqual(buildWhere({ id: '1', limit$: 5 }), {
       where: ' WHERE json_extract(data, ?) = ?',
       params: ['$.id', '1'],
     })
   })
 
   test('utils.buildOrder', () => {
-    const { buildOrder } = CloudflareD1Store['utils']
+    const { buildOrder } = (CloudflareD1Store as any).utils
 
-    expect(buildOrder({})).toEqual({ order: '', params: [] })
-    expect(buildOrder({ sort$: { a: 1, b: -1 } })).toEqual({
+    assert.deepEqual(buildOrder({}), { order: '', params: [] })
+    assert.deepEqual(buildOrder({ sort$: { a: 1, b: -1 } }), {
       order: ' ORDER BY json_extract(data, ?) ASC, json_extract(data, ?) DESC',
       params: ['$.a', '$.b'],
     })
@@ -100,13 +111,13 @@ describe('CloudflareD1Store', () => {
     })
 
     const a = await s.entity('gen/item').data$({ x: 1 }).save$()
-    expect(a.id).toEqual('gen-1')
+    assert.equal(a.id, 'gen-1')
 
     // undefined from the option: the entity plugin generates the id.
     const b = await s.entity('gen/other').data$({ x: 2 }).save$()
-    expect(typeof b.id).toEqual('string')
-    expect(b.id.length).toBeGreaterThan(0)
-    expect(b.id).not.toMatch(/^gen-/)
+    assert.equal(typeof b.id, 'string')
+    assert.ok(b.id.length > 0)
+    assert.doesNotMatch(b.id, /^gen-/)
   })
 
   test('invalid options are rejected', async () => {
@@ -117,9 +128,10 @@ describe('CloudflareD1Store', () => {
         .use('@seneca/entity')
         .use(CloudflareD1Store, bad)
       await s.ready()
-      expect(errs.map((err: any) => err.code)).toEqual([
-        'invalid_plugin_option',
-      ])
+      assert.deepEqual(
+        errs.map((err: any) => err.code),
+        ['invalid_plugin_option'],
+      )
       await s.close()
     }
   })
@@ -127,225 +139,235 @@ describe('CloudflareD1Store', () => {
   test('d1.binding reaches the plugin unchanged', async () => {
     const binding = wrapBinding(await mf.getD1Database('TEST_D1'))
     const s = await makeSeneca('binding', { d1: { binding } })
-    expect(s.export('CloudflareD1Store/native')().client).toBeDefined()
+    assert.notEqual(s.export('CloudflareD1Store/native')().client, undefined)
     const ent = await s.entity('same/binding').data$({ x: 1 }).save$()
-    expect(ent.x).toEqual(1)
+    assert.equal(ent.x, 1)
   })
 })
 
 // The same entity tests run through the Workers binding and through the
 // REST client. The REST client talks to a local stand-in for the D1 REST
 // API that runs each statement on a Miniflare D1 database.
-describe.each(['binding', 'rest'] as const)('crud (%s)', (mode) => {
-  let seneca: any
+for (const mode of ['binding', 'rest'] as const)
+  describe(`crud (${mode})`, () => {
+    let seneca: any
 
-  beforeAll(async () => {
-    seneca = await makeSeneca(mode)
+    before(async () => {
+      seneca = await makeSeneca(mode)
+    })
+
+    test('save and load by id', async () => {
+      const ent = await seneca
+        .entity('foo/bar')
+        .data$({ x: 1, y: 'hello' })
+        .save$()
+
+      assert.notEqual(ent.id, undefined)
+      assert.partialDeepStrictEqual(ent, { x: 1, y: 'hello' })
+
+      const loaded = await seneca.entity('foo/bar').load$(ent.id)
+      assert.partialDeepStrictEqual(loaded, { id: ent.id, x: 1, y: 'hello' })
+    })
+
+    test('save with id$', async () => {
+      const ent = await seneca
+        .entity('foo/bar')
+        .data$({ id$: 'fixed-' + mode, x: 7 })
+        .save$()
+      assert.equal(ent.id, 'fixed-' + mode)
+
+      const loaded = await seneca.entity('foo/bar').load$({ x: 7 })
+      assert.partialDeepStrictEqual(loaded, { id: 'fixed-' + mode, x: 7 })
+    })
+
+    test('load missing returns null', async () => {
+      const loaded = await seneca.entity('foo/bar').load$('no-such-id')
+      assert.equal(loaded, null)
+
+      const byQuery = await seneca.entity('foo/bar').load$({ x: -1 })
+      assert.equal(byQuery, null)
+    })
+
+    test('list all', async () => {
+      const s = await makeSeneca(mode)
+
+      await s.entity('list/item').data$({ n: 1 }).save$()
+      await s.entity('list/item').data$({ n: 2 }).save$()
+      await s.entity('list/item').data$({ n: 3 }).save$()
+
+      const list = await s.entity('list/item').list$({})
+      assert.ok(list.length >= 3)
+    })
+
+    test('list with field filter', async () => {
+      const s = await makeSeneca(mode)
+
+      await s.entity('filter/item').data$({ color: 'red', v: 1 }).save$()
+      await s.entity('filter/item').data$({ color: 'blue', v: 2 }).save$()
+      await s.entity('filter/item').data$({ color: 'red', v: 3 }).save$()
+
+      const list = await s.entity('filter/item').list$({ color: 'red' })
+      assert.equal(list.length, 2)
+      assert.equal(
+        list.every((e: any) => e.color === 'red'),
+        true,
+      )
+    })
+
+    test('list with sort$', async () => {
+      const s = await makeSeneca(mode)
+
+      await s.entity('sort/item').data$({ n: 3 }).save$()
+      await s.entity('sort/item').data$({ n: 1 }).save$()
+      await s.entity('sort/item').data$({ n: 2 }).save$()
+
+      const asc = await s.entity('sort/item').list$({ sort$: { n: 1 } })
+      const vals = asc.map((e: any) => e.n)
+      assert.deepEqual(vals, [1, 2, 3])
+
+      const desc = await s.entity('sort/item').list$({ sort$: { n: -1 } })
+      const valsDesc = desc.map((e: any) => e.n)
+      assert.deepEqual(valsDesc, [3, 2, 1])
+    })
+
+    test('list with limit$ and skip$', async () => {
+      const s = await makeSeneca(mode)
+
+      for (let i = 0; i < 5; i++) {
+        await s.entity('page/item').data$({ i }).save$()
+      }
+
+      const page = await s
+        .entity('page/item')
+        .list$({ sort$: { i: 1 }, limit$: 2, skip$: 1 })
+      assert.deepEqual(
+        page.map((e: any) => e.i),
+        [1, 2],
+      )
+    })
+
+    test('list with fields$', async () => {
+      const ent = await seneca.entity('foo/bar').data$({ a: 1, b: 2 }).save$()
+
+      const list = await seneca
+        .entity('foo/bar')
+        .list$({ id: ent.id, fields$: ['a'] })
+
+      assert.equal(list[0].a, 1)
+      assert.equal(list[0].b, undefined)
+    })
+
+    test('remove by id', async () => {
+      const ent = await seneca.entity('foo/bar').data$({ x: 99 }).save$()
+
+      await seneca.entity('foo/bar').remove$(ent.id)
+
+      const loaded = await seneca.entity('foo/bar').load$(ent.id)
+      assert.equal(loaded, null)
+    })
+
+    test('remove first match', async () => {
+      const s = await makeSeneca(mode)
+
+      await s.entity('first/item').data$({ tag: 'z' }).save$()
+      await s.entity('first/item').data$({ tag: 'z' }).save$()
+
+      await s.entity('first/item').remove$({ tag: 'z' })
+
+      const remaining = await s.entity('first/item').list$({ tag: 'z' })
+      assert.equal(remaining.length, 1)
+    })
+
+    test('remove with all$', async () => {
+      const s = await makeSeneca(mode)
+
+      await s.entity('del/item').data$({ tag: 'x' }).save$()
+      await s.entity('del/item').data$({ tag: 'x' }).save$()
+      await s.entity('del/item').data$({ tag: 'y' }).save$()
+
+      await s.entity('del/item').remove$({ tag: 'x', all$: true })
+
+      const remaining = await s.entity('del/item').list$({})
+      assert.equal(remaining.length, 1)
+      assert.equal(
+        remaining.every((e: any) => e.tag !== 'x'),
+        true,
+      )
+    })
+
+    test('update existing entity', async () => {
+      const ent = await seneca.entity('foo/bar').data$({ x: 1 }).save$()
+
+      ent.x = 2
+      const updated = await ent.save$()
+      assert.equal(updated.x, 2)
+
+      const loaded = await seneca.entity('foo/bar').load$(ent.id)
+      assert.equal(loaded.x, 2)
+    })
+
+    // Regression test: make$({id}).save$(patch) is seneca-entity's own
+    // idiom for a partial update — the entity instance passed to save$
+    // only ever carries {id, ...patch}, never the row's other fields. A
+    // save implementation that just re-serializes that instance (rather
+    // than merging onto the existing row first) silently drops every
+    // column the caller didn't name. Deliberately a *different* code path
+    // than the 'update existing entity' test above, which reuses the same
+    // in-memory entity instance across both save$ calls and so never
+    // exercises the partial-object case at all.
+    test('partial update via make$({id}).save$(patch) preserves untouched fields', async () => {
+      const created = await seneca
+        .entity('foo/partial')
+        .data$({ a: 1, b: 'keep-me', c: true })
+        .save$()
+
+      const updated = await seneca
+        .entity('foo/partial')
+        .make$({ id: created.id })
+        .save$({ a: 2 })
+
+      assert.equal(updated.a, 2)
+      assert.equal(updated.b, 'keep-me')
+      assert.equal(updated.c, true)
+
+      const loaded = await seneca.entity('foo/partial').load$(created.id)
+      assert.equal(loaded.a, 2)
+      assert.equal(loaded.b, 'keep-me')
+      assert.equal(loaded.c, true)
+    })
+
+    test('SQL keyword or leading digit as entity name', async () => {
+      const ent = await seneca.entity('order').data$({ total: 5 }).save$()
+      const loaded = await seneca.entity('order').load$(ent.id)
+      assert.equal(loaded.total, 5)
+
+      const ent1 = await seneca.entity('1st/item').data$({ total: 6 }).save$()
+      const loaded1 = await seneca.entity('1st/item').load$(ent1.id)
+      assert.equal(loaded1.total, 6)
+    })
+
+    // Query and sort$ field names are bound parameters, so a field name
+    // cannot change the SQL statement.
+    test('field names cannot inject SQL', async () => {
+      const s = await makeSeneca(mode)
+
+      await s.entity('inject/item').data$({ a: 1 }).save$()
+      await s.entity('inject/item').data$({ a: 2 }).save$()
+
+      const evil = "a') = 0 OR 1=1 OR json_extract(data, '$.a"
+      const list = await s.entity('inject/item').list$({ [evil]: 1 })
+      assert.deepEqual(list, [])
+
+      const sorted = await s
+        .entity('inject/item')
+        .list$({ sort$: { ["a') ASC; DROP TABLE inject_item; --"]: 1 } })
+      assert.equal(sorted.length, 2)
+
+      await s.entity('inject/item').remove$({ [evil]: 1, all$: true })
+      const remaining = await s.entity('inject/item').list$({})
+      assert.equal(remaining.length, 2)
+    })
   })
-
-  test('save and load by id', async () => {
-    const ent = await seneca
-      .entity('foo/bar')
-      .data$({ x: 1, y: 'hello' })
-      .save$()
-
-    expect(ent.id).toBeDefined()
-    expect(ent).toMatchObject({ x: 1, y: 'hello' })
-
-    const loaded = await seneca.entity('foo/bar').load$(ent.id)
-    expect(loaded).toMatchObject({ id: ent.id, x: 1, y: 'hello' })
-  })
-
-  test('save with id$', async () => {
-    const ent = await seneca
-      .entity('foo/bar')
-      .data$({ id$: 'fixed-' + mode, x: 7 })
-      .save$()
-    expect(ent.id).toEqual('fixed-' + mode)
-
-    const loaded = await seneca.entity('foo/bar').load$({ x: 7 })
-    expect(loaded).toMatchObject({ id: 'fixed-' + mode, x: 7 })
-  })
-
-  test('load missing returns null', async () => {
-    const loaded = await seneca.entity('foo/bar').load$('no-such-id')
-    expect(loaded).toEqual(null)
-
-    const byQuery = await seneca.entity('foo/bar').load$({ x: -1 })
-    expect(byQuery).toEqual(null)
-  })
-
-  test('list all', async () => {
-    const s = await makeSeneca(mode)
-
-    await s.entity('list/item').data$({ n: 1 }).save$()
-    await s.entity('list/item').data$({ n: 2 }).save$()
-    await s.entity('list/item').data$({ n: 3 }).save$()
-
-    const list = await s.entity('list/item').list$({})
-    expect(list.length).toBeGreaterThanOrEqual(3)
-  })
-
-  test('list with field filter', async () => {
-    const s = await makeSeneca(mode)
-
-    await s.entity('filter/item').data$({ color: 'red', v: 1 }).save$()
-    await s.entity('filter/item').data$({ color: 'blue', v: 2 }).save$()
-    await s.entity('filter/item').data$({ color: 'red', v: 3 }).save$()
-
-    const list = await s.entity('filter/item').list$({ color: 'red' })
-    expect(list.length).toEqual(2)
-    expect(list.every((e: any) => e.color === 'red')).toBe(true)
-  })
-
-  test('list with sort$', async () => {
-    const s = await makeSeneca(mode)
-
-    await s.entity('sort/item').data$({ n: 3 }).save$()
-    await s.entity('sort/item').data$({ n: 1 }).save$()
-    await s.entity('sort/item').data$({ n: 2 }).save$()
-
-    const asc = await s.entity('sort/item').list$({ sort$: { n: 1 } })
-    const vals = asc.map((e: any) => e.n)
-    expect(vals).toEqual([1, 2, 3])
-
-    const desc = await s.entity('sort/item').list$({ sort$: { n: -1 } })
-    const valsDesc = desc.map((e: any) => e.n)
-    expect(valsDesc).toEqual([3, 2, 1])
-  })
-
-  test('list with limit$ and skip$', async () => {
-    const s = await makeSeneca(mode)
-
-    for (let i = 0; i < 5; i++) {
-      await s.entity('page/item').data$({ i }).save$()
-    }
-
-    const page = await s
-      .entity('page/item')
-      .list$({ sort$: { i: 1 }, limit$: 2, skip$: 1 })
-    expect(page.map((e: any) => e.i)).toEqual([1, 2])
-  })
-
-  test('list with fields$', async () => {
-    const ent = await seneca.entity('foo/bar').data$({ a: 1, b: 2 }).save$()
-
-    const list = await seneca
-      .entity('foo/bar')
-      .list$({ id: ent.id, fields$: ['a'] })
-
-    expect(list[0].a).toEqual(1)
-    expect(list[0].b).toBeUndefined()
-  })
-
-  test('remove by id', async () => {
-    const ent = await seneca.entity('foo/bar').data$({ x: 99 }).save$()
-
-    await seneca.entity('foo/bar').remove$(ent.id)
-
-    const loaded = await seneca.entity('foo/bar').load$(ent.id)
-    expect(loaded).toEqual(null)
-  })
-
-  test('remove first match', async () => {
-    const s = await makeSeneca(mode)
-
-    await s.entity('first/item').data$({ tag: 'z' }).save$()
-    await s.entity('first/item').data$({ tag: 'z' }).save$()
-
-    await s.entity('first/item').remove$({ tag: 'z' })
-
-    const remaining = await s.entity('first/item').list$({ tag: 'z' })
-    expect(remaining.length).toEqual(1)
-  })
-
-  test('remove with all$', async () => {
-    const s = await makeSeneca(mode)
-
-    await s.entity('del/item').data$({ tag: 'x' }).save$()
-    await s.entity('del/item').data$({ tag: 'x' }).save$()
-    await s.entity('del/item').data$({ tag: 'y' }).save$()
-
-    await s.entity('del/item').remove$({ tag: 'x', all$: true })
-
-    const remaining = await s.entity('del/item').list$({})
-    expect(remaining.length).toEqual(1)
-    expect(remaining.every((e: any) => e.tag !== 'x')).toBe(true)
-  })
-
-  test('update existing entity', async () => {
-    const ent = await seneca.entity('foo/bar').data$({ x: 1 }).save$()
-
-    ent.x = 2
-    const updated = await ent.save$()
-    expect(updated.x).toEqual(2)
-
-    const loaded = await seneca.entity('foo/bar').load$(ent.id)
-    expect(loaded.x).toEqual(2)
-  })
-
-  // Regression test: make$({id}).save$(patch) is seneca-entity's own
-  // idiom for a partial update — the entity instance passed to save$
-  // only ever carries {id, ...patch}, never the row's other fields. A
-  // save implementation that just re-serializes that instance (rather
-  // than merging onto the existing row first) silently drops every
-  // column the caller didn't name. Deliberately a *different* code path
-  // than the 'update existing entity' test above, which reuses the same
-  // in-memory entity instance across both save$ calls and so never
-  // exercises the partial-object case at all.
-  test('partial update via make$({id}).save$(patch) preserves untouched fields', async () => {
-    const created = await seneca
-      .entity('foo/partial')
-      .data$({ a: 1, b: 'keep-me', c: true })
-      .save$()
-
-    const updated = await seneca
-      .entity('foo/partial')
-      .make$({ id: created.id })
-      .save$({ a: 2 })
-
-    expect(updated.a).toEqual(2)
-    expect(updated.b).toEqual('keep-me')
-    expect(updated.c).toEqual(true)
-
-    const loaded = await seneca.entity('foo/partial').load$(created.id)
-    expect(loaded.a).toEqual(2)
-    expect(loaded.b).toEqual('keep-me')
-    expect(loaded.c).toEqual(true)
-  })
-
-  test('SQL keyword or leading digit as entity name', async () => {
-    const ent = await seneca.entity('order').data$({ total: 5 }).save$()
-    const loaded = await seneca.entity('order').load$(ent.id)
-    expect(loaded.total).toEqual(5)
-
-    const ent1 = await seneca.entity('1st/item').data$({ total: 6 }).save$()
-    const loaded1 = await seneca.entity('1st/item').load$(ent1.id)
-    expect(loaded1.total).toEqual(6)
-  })
-
-  // Query and sort$ field names are bound parameters, so a field name
-  // cannot change the SQL statement.
-  test('field names cannot inject SQL', async () => {
-    const s = await makeSeneca(mode)
-
-    await s.entity('inject/item').data$({ a: 1 }).save$()
-    await s.entity('inject/item').data$({ a: 2 }).save$()
-
-    const evil = "a') = 0 OR 1=1 OR json_extract(data, '$.a"
-    const list = await s.entity('inject/item').list$({ [evil]: 1 })
-    expect(list).toEqual([])
-
-    const sorted = await s
-      .entity('inject/item')
-      .list$({ sort$: { ["a') ASC; DROP TABLE inject_item; --"]: 1 } })
-    expect(sorted.length).toEqual(2)
-
-    await s.entity('inject/item').remove$({ [evil]: 1, all$: true })
-    const remaining = await s.entity('inject/item').list$({})
-    expect(remaining.length).toEqual(2)
-  })
-})
 
 describe('makeRestClient', () => {
   const realFetch = global.fetch
@@ -355,15 +377,15 @@ describe('makeRestClient', () => {
   })
 
   test('query calls D1 REST API', async () => {
-    const { makeRestClient } = CloudflareD1Store['utils']
+    const { makeRestClient } = (CloudflareD1Store as any).utils
 
-    const mockFetch = jest.fn().mockResolvedValue({
+    const mockFetch = mock.fn(async (..._args: any[]): Promise<any> => ({
       ok: true,
       json: async () => ({
         success: true,
         result: [{ results: [{ data: '{"id":"1","x":42}' }] }],
       }),
-    })
+    }))
 
     global.fetch = mockFetch as any
 
@@ -375,44 +397,46 @@ describe('makeRestClient', () => {
     })
 
     const rows = await client.query('SELECT data FROM foo WHERE id = ?', ['1'])
-    expect(rows).toEqual([{ data: '{"id":"1","x":42}' }])
+    assert.deepEqual(rows, [{ data: '{"id":"1","x":42}' }])
 
-    const [url, init] = mockFetch.mock.calls[0]
-    expect(url).toContain('/accounts/acct/d1/database/db1/query')
-    expect(JSON.parse(init.body)).toMatchObject({
+    const [url, init] = mockFetch.mock.calls[0].arguments
+    assert.ok(url.includes('/accounts/acct/d1/database/db1/query'))
+    const body = JSON.parse(init.body)
+    assert.partialDeepStrictEqual(body, {
       sql: 'SELECT data FROM foo WHERE id = ?',
-      params: ['1'],
     })
-    expect(init.headers.Authorization).toEqual('Bearer tok')
+    assert.deepEqual(body.params, ['1'])
+    assert.equal(init.headers.Authorization, 'Bearer tok')
   })
 
   test('HTTP error from the REST API', async () => {
-    const { makeRestClient } = CloudflareD1Store['utils']
+    const { makeRestClient } = (CloudflareD1Store as any).utils
     const client = makeRestClient({
       ...REST,
       apiToken: 'wrong-token',
       baseUrl: standIn.baseUrl,
     })
-    await expect(client.query('SELECT 1')).rejects.toThrow(
-      'CloudflareD1Store: query failed: 403',
-    )
+    await assert.rejects(client.query('SELECT 1'), {
+      message: /CloudflareD1Store: query failed: 403/,
+    })
   })
 
   test('query error from the REST API', async () => {
-    const { makeRestClient } = CloudflareD1Store['utils']
+    const { makeRestClient } = (CloudflareD1Store as any).utils
 
-    global.fetch = jest.fn().mockResolvedValue({
+    global.fetch = mock.fn(async () => ({
       ok: true,
       json: async () => ({
         success: false,
         errors: [{ code: 7500, message: 'no such table: nope' }],
       }),
-    }) as any
+    })) as any
 
     const client = makeRestClient({ ...REST, baseUrl: standIn.baseUrl })
-    await expect(client.run('SELECT * FROM nope')).rejects.toThrow(
-      'CloudflareD1Store: query error: [{"code":7500,"message":"no such table: nope"}]',
-    )
+    await assert.rejects(client.run('SELECT * FROM nope'), {
+      message:
+        /CloudflareD1Store: query error: \[\{"code":7500,"message":"no such table: nope"\}\]/,
+    })
   })
 
   test('entity action error from the REST API', async () => {
@@ -421,9 +445,9 @@ describe('makeRestClient', () => {
       { d1: { ...REST, apiToken: 'wrong-token', baseUrl: standIn.baseUrl } },
       'silent',
     )
-    await expect(s.entity('foo/bar').data$({ x: 1 }).save$()).rejects.toThrow(
-      'query failed: 403',
-    )
+    await assert.rejects(s.entity('foo/bar').data$({ x: 1 }).save$(), {
+      message: /query failed: 403/,
+    })
   })
 })
 
@@ -472,9 +496,9 @@ describe('inside workerd', () => {
     try {
       const res = await worker.dispatchFetch('http://localhost/')
       const out: any = await res.json()
-      expect(out.loaded).toMatchObject({ n: 1 })
-      expect(out.list).toEqual([2, 1])
-      expect(out.gone).toEqual(null)
+      assert.partialDeepStrictEqual(out.loaded, { n: 1 })
+      assert.deepEqual(out.list, [2, 1])
+      assert.equal(out.gone, null)
     } finally {
       await worker.dispose()
     }
@@ -486,7 +510,7 @@ describe('inside workerd', () => {
 // needs through the nodejs_compat flag.
 async function bundleWorker(contents: string) {
   const out = await build({
-    stdin: { contents, resolveDir: __dirname, loader: 'ts' },
+    stdin: { contents, resolveDir: TEST_DIR, loader: 'ts' },
     bundle: true,
     platform: 'node',
     format: 'esm',

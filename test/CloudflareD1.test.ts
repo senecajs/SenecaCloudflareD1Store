@@ -561,7 +561,8 @@ function wrapBinding(db: any) {
 // statement runs on a Miniflare D1 database. Port 0: the system picks a
 // free port.
 async function startD1RestStandIn(db: any) {
-  const route = /^\/client\/v4\/accounts\/([^/]+)\/d1\/database\/([^/]+)\/query$/
+  const route =
+    /^\/client\/v4\/accounts\/([^/]+)\/d1\/database\/([^/]+)\/query$/
 
   const server = createServer(async (req, res) => {
     const send = (status: number, body: any) => {

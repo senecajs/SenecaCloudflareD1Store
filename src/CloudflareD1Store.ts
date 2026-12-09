@@ -84,7 +84,9 @@ function CloudflareD1Store(this: any, options: Options) {
             `SELECT data FROM "${table}" WHERE id = ?`,
             [id],
           )
-          const existing = existingRows.length ? JSON.parse(existingRows[0].data) : {}
+          const existing = existingRows.length
+            ? JSON.parse(existingRows[0].data)
+            : {}
           const merged = { ...existing, ...d, id }
           await client.run(
             `INSERT OR REPLACE INTO "${table}" (id, data) VALUES (?, ?)`,
@@ -308,7 +310,10 @@ function makeBindingClient(binding: any): D1Client {
       return result.results
     },
     async run(sql, params = []) {
-      await binding.prepare(sql).bind(...params).run()
+      await binding
+        .prepare(sql)
+        .bind(...params)
+        .run()
     },
   }
 }
